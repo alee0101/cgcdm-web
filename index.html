@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CG-CDM — Zero-Shot In-Silico Single-Cell Perturbation Studio</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="brand">
+        <span class="logo-badge">CG-CDM</span>
+        <div>
+          <h1>Zero-Shot In-Silico Perturbation Studio</h1>
+          <p>Chromatin-Gated, Confounder-Debiased Dynamical Model &middot; 100% Client-Side in Your Browser</p>
+        </div>
+      </div>
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="studio">1. Perturbation Studio</button>
+        <button class="tab-btn" data-tab="upload">2. Upload Your Dataset (BYOD)</button>
+        <button class="tab-btn" data-tab="benchmarks">3. Benchmarks &amp; Python API</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- ==================== TAB 1: PERTURBATION STUDIO ==================== -->
+    <section id="tab-studio" class="tab-panel active">
+      <div class="studio-grid">
+        <!-- Left Sidebar Controls -->
+        <aside class="card">
+          <h2>Experiment Controls</h2>
+          <p class="subtext" id="atlas-subtitle">Loading fitted multiome model...</p>
+
+          <label class="field-label" for="atlas-select">Select Atlas / Fitted Model</label>
+          <select id="atlas-select">
+            <option value="mouse_heart_multiome">Mouse Heart Multiome (E8.5–E16.5 VCMs)</option>
+            <option value="human_pbmc_multiome">Human PBMC 10k Paired Multiome</option>
+          </select>
+
+          <label class="field-label">Quick Biological Presets</label>
+          <div id="preset-container" class="preset-wrap"></div>
+
+          <label class="field-label">Perturbation Cocktail (1–3 TFs: KO or OE)</label>
+          <div id="pert-list"></div>
+          <button id="add-pert-btn" class="btn btn-secondary" style="width:100%; margin-top:4px;">+ Add Partner TF (Combinatorial)</button>
+
+          <div class="slider-row">
+            <span>OE Induction Fold (Linear CP10K)</span>
+            <strong id="fold-val">5.0×</strong>
+          </div>
+          <input id="fold-slider" type="range" min="2" max="10" step="0.5" value="5" />
+
+          <div class="slider-row">
+            <span>Propagation Rounds (<em>T</em>)</span>
+            <strong id="rounds-val">3</strong>
+          </div>
+          <input id="rounds-slider" type="range" min="1" max="5" step="1" value="3" />
+
+          <div class="slider-row">
+            <span>Damping Factor (&eta;)</span>
+            <strong id="damping-val">0.75</strong>
+          </div>
+          <input id="damping-slider" type="range" min="0.25" max="1.0" step="0.05" value="0.75" />
+
+          <div class="toggle-row">
+            <span>Adaptive Cis-ATAC Chromatin Gate (&lambda;<sub>g</sub>)</span>
+            <input id="atac-toggle" type="checkbox" checked />
+          </div>
+
+          <button id="run-btn" class="btn btn-primary">Run In-Silico Perturbation</button>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button id="download-csv-btn" class="btn btn-secondary" style="flex:1; font-size:0.78rem;">Download DEG CSV</button>
+            <button id="download-model-btn" class="btn btn-secondary" style="flex:1; font-size:0.78rem;">Export Model JSON</button>
+          </div>
+        </aside>
+
+        <!-- Right Visualization Workspace -->
+        <div>
+          <div class="kpi-strip">
+            <div class="kpi">
+              <div class="kpi-label" id="kpi-axis-label">Biological Axis Shift</div>
+              <div class="kpi-val" id="kpi-axis-val">—</div>
+              <div class="kpi-sub" id="kpi-axis-sub">Select TF and run</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Active Downstream Genes</div>
+              <div class="kpi-val neu" id="kpi-active-val">—</div>
+              <div class="kpi-sub" id="kpi-active-sub">|&Delta;expr| &gt; 0.0001</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Cis-ATAC Gated Targets</div>
+              <div class="kpi-val neu" id="kpi-gate-val">—</div>
+              <div class="kpi-sub">Targets with &lambda;<sub>g</sub> &lt; 1.0</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Browser Runtime</div>
+              <div class="kpi-val pos" id="kpi-time-val">—</div>
+              <div class="kpi-sub">Zero-drift clamped rollout</div>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="card">
+              <h2>Cell-State Perturbation Trajectory (2D PCA)</h2>
+              <p class="subtext">Arrows show predicted shift from unperturbed seed cells (blue) to perturbed states (red).</p>
+              <div id="pca-plot" class="plot-box"></div>
+            </div>
+            <div class="card">
+              <h2>Top Up- &amp; Down-Regulated Target Genes</h2>
+              <p class="subtext">Downstream transcriptional cascade (perturbed TF excluded from target bars).</p>
+              <div id="deg-plot" class="plot-box"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="table-toolbar">
+              <h2 style="margin:0;">Predicted Downstream Gene Shifts</h2>
+              <input id="deg-search" type="text" placeholder="Filter gene symbol (e.g., Ckm, Myl4, LYZ)..." style="max-width:290px;" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Target Gene</th>
+                    <th>Direction</th>
+                    <th>Predicted &Delta; (log1p CP10K)</th>
+                    <th>Baseline Mean</th>
+                    <th>Cis-ATAC Gate (&lambda;<sub>g</sub>)</th>
+                  </tr>
+                </thead>
+                <tbody id="deg-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: UPLOAD YOUR OWN DATASET (BYOD) ==================== -->
+    <section id="tab-upload" class="tab-panel">
+      <div class="upload-grid">
+        <div class="card">
+          <h2>
+            Plug In Your Own Single-Cell Dataset
+            <span class="badge-privacy">&#128274; 100% Local &middot; Zero Server Upload</span>
+          </h2>
+          <p class="subtext">
+            Upload a CSV or TSV expression matrix (rows = cells, columns = genes; optional <code>cell_id</code> and <code>stage</code>/<code>cluster</code> columns).
+            Your data stays strictly inside your browser's memory—CG-CDM fits a confounder-debiased GRN right here in 1–4 seconds!
+          </p>
+
+          <div id="dropzone" class="dropzone">
+            <div style="font-size:2rem; margin-bottom:6px;">&#128194;</div>
+            <strong>Drag &amp; drop a <code>.csv</code>, <code>.tsv</code>, or CG-CDM <code>.json</code> bundle</strong>
+            <p class="subtext" style="margin:6px 0 12px;">Supports raw UMI counts (auto log1p-CP10K) or pre-normalized matrices (up to 2,000 cells × 600 genes in browser)</p>
+            <input id="file-input" type="file" accept=".csv,.tsv,.txt,.json" style="display:none;" />
+            <button id="browse-btn" class="btn btn-secondary">Choose File from Computer</button>
+          </div>
+
+          <div style="display:flex; gap:10px; margin-top:14px; flex-wrap:wrap;">
+            <button id="load-demo-csv-btn" class="btn btn-primary" style="margin:0; flex:1;">Try 1-Click Real Cardiac Demo CSV (300 VCMs)</button>
+            <a href="data/demo_cardiac_upload.csv" download class="btn btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center;">Download Demo CSV</a>
+          </div>
+
+          <div class="toggle-row" style="margin-top:14px;">
+            <span>Enable Joint IEG Dissociation-Stress Debiasing (recommended for primary tissue)</span>
+            <input id="byod-stress-toggle" type="checkbox" checked />
+          </div>
+
+          <label class="field-label" for="byod-custom-tfs">Optional: Custom TF List (comma-separated; leave blank for auto Mouse + Human curated TFs)</label>
+          <input id="byod-custom-tfs" type="text" placeholder="e.g., Mef2a, Mef2c, Nfib, Nr3c1, Gata4, Tbx5" />
+
+          <div id="byod-status-box" style="display:none; margin-top:14px;">
+            <div class="progress-bar-bg"><div id="byod-progress" class="progress-bar-fill"></div></div>
+            <div id="byod-status-text" style="font-size:0.82rem; color:#93c5fd;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>How to Export From Scanpy / Seurat in 4 Lines</h2>
+          <p class="subtext">Have a large 50,000-cell <code>.h5ad</code>? Either export a 1,500-cell HVG CSV for instant browser fitting, or run <code>cgcdm</code> locally in Python (3.3 min on CPU) and drag-and-drop the exported <code>.json</code> bundle here!</p>
+
+          <label class="field-label">Option A: Quick CSV Export From Scanpy (Instant Browser Fitting)</label>
+<pre class="code-block">import scanpy as sc, pandas as pd
+
+adata = sc.read_h5ad("my_atlas.h5ad")
+sc.pp.highly_variable_genes(adata, n_top_genes=300)
+sub = adata[:1000, adata.var["highly_variable"]].copy()
+
+df = pd.DataFrame(sub.X.toarray(), columns=sub.var_names)
+df.insert(0, "stage", sub.obs["cell_type"].astype(str).values)
+df.to_csv("my_dataset_for_cgcdm.csv", index=False)</pre>
+
+          <label class="field-label">Option B: Full 50k-Cell Paired Multiome in Python (<code>pip install cgcdm</code>)</label>
+<pre class="code-block">from cgcdm import CGCDM, load_celloracle_base_grn, load_signed_regulon_prior
+
+motif = load_celloracle_base_grn("hg38_celloracle_promoter_base_GRN.parquet", uppercase=True)
+signed, anchors, direct = load_signed_regulon_prior("CollecTRI_human.csv", uppercase=True)
+
+model = CGCDM(motif, signed, anchors, direct, min_det=0.05)
+model.fit_anndata(adata, stress_obs_key="ieg_score", atac_layer_key="cis_atac_gate")
+
+sim = model.prepare_simulator(adata.X, max_cells=200)
+delta_combo = model.simulate(sim, [("MEF2A", "ko"), ("MEF2C", "oe")], fold=5.0)
+
+# Export a ~1-2 MB bundle to drag-and-drop directly into this web portal!
+model.export_web_bundle(adata.X, "my_atlas_cgcdm.json", title="My 50k Atlas")</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: BENCHMARKS & METHOD ==================== -->
+    <section id="tab-benchmarks" class="tab-panel">
+      <div class="card" style="margin-bottom:18px;">
+        <h2>Why CG-CDM? Benchmark Summary Across 13 Independent Datasets (2 Species, 4 Tissues)</h2>
+        <p class="subtext">All models evaluated strictly zero-shot with identical HVGs, zero stage-label leakage, and exact statistical tests.</p>
+        <div class="table-wrap" style="max-height:none;">
+          <table>
+            <thead>
+              <tr>
+                <th>Benchmark Tier</th>
+                <th>Dataset Scope</th>
+                <th>CG-CDM (Ours)</th>
+                <th>Stella (Ridge)</th>
+                <th>CellOracle</th>
+                <th>SCENIC+ / CollecTRI</th>
+                <th>Statistical Significance</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Real Mouse Cardiac KOs (Core 6 Studies)</strong></td>
+                <td>Prdm16, Mycn, Nfya, Esrra+Esrrg (E17.5 &amp; P35), siMef2a</td>
+                <td><strong class="pos">0.789 AUROC (#1)</strong><br/><span style="font-size:0.75rem;">&rho; = +0.462 | 77.0% top-100 SA</span></td>
+                <td>0.773</td>
+                <td>0.732</td>
+                <td>0.517 (v2 clean)</td>
+                <td>Paired DeLong <em>P</em> = 6.8&times;10<sup>&minus;5</sup> to 10<sup>&minus;190</sup></td>
+              </tr>
+              <tr>
+                <td><strong>Expanded 8-Study Mouse Cardiac KOs</strong></td>
+                <td>+ Blind <em>Thra</em> LOF (Science 2019) &amp; <em>Nr3c1</em> cKO</td>
+                <td><strong class="pos">0.733 AUROC (#1)</strong><br/><span style="font-size:0.75rem;">&rho; = +0.365 | 69.1% all-DEG SA</span></td>
+                <td>0.720</td>
+                <td>0.713</td>
+                <td>0.513 (v2 clean)</td>
+                <td>#1 across all 4 metrics (7 TFs, 6 labs)</td>
+              </tr>
+              <tr>
+                <td><strong>Human Perturb-seq (172 Zero-Shot Perturbations)</strong></td>
+                <td>Norman 2019 K562 (45 single + 40 double OE) + Replogle RPE1 (87 KO)</td>
+                <td><strong class="pos">0.558 ITT / 0.574 Prior (#1)</strong><br/><span style="font-size:0.75rem;">+38% causal &rho; vs NM25 PCA-Linear</span></td>
+                <td>0.533</td>
+                <td>0.513</td>
+                <td>0.508</td>
+                <td>Wilcoxon <em>P</em> &lt; 2&times;10<sup>&minus;8</sup> vs GRNs; <em>P</em> = 0.025 vs NM25</td>
+              </tr>
+              <tr>
+                <td><strong>Human PBMC 10k Paired Multiome</strong></td>
+                <td>3,000 QC nuclei, 2,035 cis-ATAC genes, OOD Lymphoid &rarr; Myeloid</td>
+                <td><strong class="pos">85.8% genes R&sup2;&gt;0 (#1)</strong><br/><span style="font-size:0.75rem;">5.5% polarity err (2.6&times; lower vs MLP)</span></td>
+                <td>61.1%</td>
+                <td>14.4%</td>
+                <td>24.8%</td>
+                <td>Cis-ATAC OOD gain <em>P</em> = 1.9&times;10<sup>&minus;29</sup></td>
+              </tr>
+              <tr>
+                <td><strong>KO vs. OE Polarity Contradiction</strong></td>
+                <td>Francisco Multiome &amp; Feng 2022 Cardiac VCMs</td>
+                <td><strong class="pos">8.6% / 3.9%</strong></td>
+                <td>0.0% (linear)</td>
+                <td>54.6% / 57.3%</td>
+                <td>27.7% / 28.1%</td>
+                <td>McNemar <em>P</em> &lt; 10<sup>&minus;22</sup> (up to 14.7&times; lower)</td>
+              </tr>
+              <tr>
+                <td><strong>Confounder Suppression &amp; Null Calibration</strong></td>
+                <td>Synthetic Causal GRN + 25 Permuted Negative-Control TFs</td>
+                <td><strong class="pos">0.9995 Causal AUROC</strong><br/><span style="font-size:0.75rem;">0.30% null FP rate (26.5&times; lower)</span></td>
+                <td>7.96% null FP</td>
+                <td>1.06% null FP</td>
+                <td>12.2&times; higher stress FP</td>
+                <td>8.5&times;–18.6&times; fewer stress FPs vs all baselines</td>
+              </tr>
+              <tr>
+                <td><strong>CPU Scalability (50,000 Cells)</strong></td>
+                <td>50,000 real human RPE1 cells &times; 1,500 genes (zero GPU)</td>
+                <td><strong class="pos">3.3 min fit / 1.82s sim</strong><br/><span style="font-size:0.75rem;">2.91 GB peak RAM</span></td>
+                <td>3.6s fit</td>
+                <td>—</td>
+                <td>9.82s sim (6h+ HPC full)</td>
+                <td>5.4&times; faster simulation than tree GBR</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Core Mathematical Formulation</h2>
+        <p class="subtext">
+          CG-CDM integrates: (1) continuous empirical-Bayes prior variance &tau;&sup2;<sub>f&rarr;g</sub>(&gamma;<sub>g</sub>) over motif + signed regulon priors,
+          (2) adaptive per-gene &plusmn;100 kb cis-ATAC chromatin gating &lambda;<sub>g</sub> &isin; {0.30, 0.65, 1.00} via closed-form analytical GCV,
+          (3) joint partially-linear dissociation-stress control (<code>y ~ X_TF + z_stress</code>, held fixed during rollout) + data-driven collinearity guard (<code>|r| &ge; 0.30</code>),
+          (4) inner-OOF monotonic XGBoost stacking, and (5) exact zero-drift, unbiased clamped propagation <code>clip(X0 + &eta;&Delta;, 0, max(p99.5, X0))</code>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    CG-CDM Interactive Web Portal &middot; Built for Zero-Install Single-Cell Perturbation Research &middot; Runs 100% Client-Side on GitHub Pages
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
