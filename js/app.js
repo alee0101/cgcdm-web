@@ -195,17 +195,17 @@ function monoPlotTheme() {
       font: "#f5f5f5",
       grid: "#222222",
       zero: "#525252",
-      stages: ["#525252", "#858585", "#b8b8b8", "#3f3f3f", "#d4d4d4"],
-      vectorLine: "rgba(255, 255, 255, 0.72)",
-      vectorTip: "#ffffff",
-      vectorTipLine: "#000000",
-      upFill: "#f5f5f5",
-      upLine: "#ffffff",
-      dnFill: "#1a1a1a",
-      dnLine: "#e5e5e5",
-      koFill: "#f5f5f5",
-      oeFill: "#737373",
-      barBorder: "#e5e5e5",
+      stages: ["#94a3b8", "#38bdf8", "#a78bfa", "#fbbf24", "#34d399"],
+      vectorLine: "rgba(239, 68, 68, 0.70)",
+      vectorTip: "#ef4444",
+      vectorTipLine: "#ffffff",
+      upFill: "#10b981",
+      upLine: "#10b981",
+      dnFill: "#ef4444",
+      dnLine: "#ef4444",
+      koFill: "#ef4444",
+      oeFill: "#10b981",
+      negFill: "#525252",
     };
   }
   return {
@@ -214,17 +214,17 @@ function monoPlotTheme() {
     font: "#0a0a0a",
     grid: "#e5e5e5",
     zero: "#737373",
-    stages: ["#bdbdbd", "#8a8a8a", "#525252", "#d4d4d4", "#333333"],
-    vectorLine: "rgba(10, 10, 10, 0.68)",
-    vectorTip: "#0a0a0a",
+    stages: ["#64748b", "#0284c7", "#7c3aed", "#d97706", "#059669"],
+    vectorLine: "rgba(220, 38, 38, 0.65)",
+    vectorTip: "#dc2626",
     vectorTipLine: "#ffffff",
-    upFill: "#111111",
-    upLine: "#000000",
-    dnFill: "#e5e5e5",
-    dnLine: "#171717",
-    koFill: "#111111",
-    oeFill: "#737373",
-    barBorder: "#111111",
+    upFill: "#059669",
+    upLine: "#059669",
+    dnFill: "#dc2626",
+    dnLine: "#dc2626",
+    koFill: "#dc2626",
+    oeFill: "#059669",
+    negFill: "#9ca3af",
   };
 }
 
@@ -269,9 +269,9 @@ function renderPCAPlot(bundle, res) {
       x: xs, y: ys, mode: "markers", type: "scatter", name: st,
       marker: {
         size: 5.5,
-        opacity: 0.45,
+        opacity: 0.50,
         color: th.stages[idx % th.stages.length],
-        symbol: stageSymbols[idx % stageSymbols.length],
+        symbol: "circle",
       },
       hoverinfo: "name",
     });
@@ -334,10 +334,6 @@ function renderDEGPlot(res) {
     orientation: "h",
     marker: {
       color: combined.map(d => d.shift >= 0 ? th.upFill : th.dnFill),
-      line: {
-        color: combined.map(d => d.shift >= 0 ? th.upLine : th.dnLine),
-        width: 1.2,
-      },
     },
     hovertemplate: "<b>%{y}</b><br>Predicted &Delta;: %{x:+.4f}<extra></extra>",
   };
@@ -635,8 +631,7 @@ function renderScreenBarPlot(domId, items, kind, modeTag) {
     type: "bar",
     orientation: "h",
     marker: {
-      color: rev.map(r => r.axisShift >= 0 ? activeFill : th.dnFill),
-      line: { color: th.barBorder, width: 1.0 },
+      color: rev.map(r => r.axisShift >= 0 ? activeFill : th.negFill),
     },
     hovertemplate: `<b>%{y} (${modeTag})</b><br>Target Shift: %{x:+.4f}<extra></extra>`,
   }], {
