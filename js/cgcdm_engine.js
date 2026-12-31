@@ -205,23 +205,281 @@ export function simulatePerturbation(bundle, perturbations, options = {}) {
 
 
 /* =========================================================================
+ * 1-Click Auto-Discovery: Screen ALL TFs (Single KO, Single OE, Top Combos)
+ * ========================================================================= */
+
+/** Build a normalized biological direction vector (either built-in axis or Source -> Target cluster). */
+export function buildDirectionVector(bundle, config = {}) {
+  const G = bundle.genes.length;
+  const { mode = "builtin", sourceStage = null, targetStage = null, flip = false } = config;
+  const w = new Float64Array(G);
+  let label = bundle.axis_name || "Biological State Axis";
+
+  if (mode === "transition" && bundle.stage_means && sourceStage && targetStage && sourceStage !== targetStage) {
+    const mSrc = bundle.stage_means[sourceStage];
+    const mTgt = bundle.stage_means[targetStage];
+    if (mSrc && mTgt) {
+      let norm2 = 0.0;
+      for (let g = 0; g < G; g++) {
+        w[g] = mTgt[g] - mSrc[g];
+        norm2 += w[g] * w[g];
+      }
+      const inv = 1.0 / (Math.sqrt(norm2) + 1e-12);
+      for (let g = 0; g < G; g++) w[g] *= inv;
+      label = `State Transition: ${sourceStage} → ${targetStage}`;
+      return { w, label };
+    }
+  }
+
+  const base = bundle.w_axis || new Array(G).fill(0);
+  const sgn = flip ? -1.0 : 1.0;
+  for (let g = 0; g < G; g++) w[g] = sgn * base[g];
+  if (flip) label = `${label} (Reversed)`;
+  return { w, label };
+}
+
+/** Fast core rollout over an explicit cell-index subset (returns meanShift Float64Array). */
+function _rolloutSubset(bundle, adj, cellIndices, clampedList, options) {
+  const { fold = 5.0, rounds = 3, damping = 0.75, useChromatinGate = true } = options;
+  const G = bundle.genes.length;
+  const Xs = bundle.seed_cells.X;
+  const As = bundle.seed_cells.A;
+  const ub = bundle.upper_bound;
+  const lam = bundle.gene_gate_lambda;
+  const hasAtac = Boolean(bundle.has_atac && As && useChromatinGate);
+  const M = cellIndices.length;
+
+  const clampedSet = new Set(clampedList.map(p => p.idx));
+  const meanShift = new Float64Array(G);
+  const xc = new Float64Array(G);
+  const deltaLin = new Float64Array(G);
+
+  for (let m = 0; m < M; m++) {
+    const c = cellIndices[m];
+    const x0 = Xs[c];
+    const ac = hasAtac ? As[c] : null;
+    for (let g = 0; g < G; g++) xc[g] = x0[g];
+
+    const targets = new Array(clampedList.length);
+    for (let k = 0; k < clampedList.length; k++) {
+      const p = clampedList[k];
+      const tv = p.mode === "ko" ? 0.0 : linearSpaceOETarget(x0[p.idx], fold);
+      targets[k] = tv;
+      xc[p.idx] = tv;
+    }
+
+    for (let r = 0; r < rounds; r++) {
+      deltaLin.fill(0.0);
+      for (let f = 0; f < G; f++) {
+        const diff = xc[f] - x0[f];
+        if (Math.abs(diff) > 1e-8) {
+          const edges = adj[f];
+          for (let e = 0; e < edges.length; e++) {
+            deltaLin[edges[e][0]] += diff * edges[e][1];
+          }
+        }
+      }
+      for (let g = 0; g < G; g++) {
+        if (clampedSet.has(g)) continue;
+        let dl = deltaLin[g];
+        if (hasAtac && ac) dl *= (lam[g] + (1.0 - lam[g]) * ac[g]);
+        const uEff = ub[g] > x0[g] ? ub[g] : x0[g];
+        const nextVal = x0[g] + damping * dl;
+        xc[g] = nextVal < 0.0 ? 0.0 : (nextVal > uEff ? uEff : nextVal);
+      }
+      for (let k = 0; k < clampedList.length; k++) {
+        xc[clampedList[k].idx] = targets[k];
+      }
+    }
+
+    for (let g = 0; g < G; g++) meanShift[g] += (xc[g] - x0[g]);
+  }
+  const invM = 1.0 / M;
+  for (let g = 0; g < G; g++) meanShift[g] *= invM;
+  return meanShift;
+}
+
+function _scoreShift(meanShift, wDir, clampedIndices, genes) {
+  const G = genes.length;
+  const clampedSet = new Set(clampedIndices);
+  let shift = 0.0;
+  let active = 0;
+  let bestUpVal = 0.0, bestUpGene = "—";
+  let bestDnVal = 0.0, bestDnGene = "—";
+  for (let g = 0; g < G; g++) {
+    if (clampedSet.has(g)) continue;
+    const s = meanShift[g];
+    shift += s * wDir[g];
+    if (Math.abs(s) > 1e-4) active++;
+    if (s > bestUpVal) { bestUpVal = s; bestUpGene = genes[g]; }
+    if (s < bestDnVal) { bestDnVal = s; bestDnGene = genes[g]; }
+  }
+  return { shift, active, bestUpGene, bestUpVal, bestDnGene, bestDnVal };
+}
+
+/**
+ * Screen ALL testable TFs in the atlas for Single KO, Single OE, and Top Combinatorial Cocktails
+ * along any chosen biological axis or Source -> Target cell-state transition!
+ */
+export function screenAllTFs(bundle, options = {}) {
+  const t0 = performance.now();
+  const {
+    directionConfig = { mode: "builtin", flip: false },
+    fold = 5.0,
+    rounds = 3,
+    damping = 0.75,
+    useChromatinGate = true,
+  } = options;
+
+  const genes = bundle.genes;
+  const G = genes.length;
+  if (!bundle._adj) {
+    const adj = Array.from({ length: G }, () => []);
+    const { rows, cols, vals } = bundle.W_sparse;
+    for (let k = 0; k < vals.length; k++) adj[rows[k]].push([cols[k], vals[k]]);
+    bundle._adj = adj;
+  }
+  const adj = bundle._adj;
+  const { w: wDir, label: directionLabel } = buildDirectionVector(bundle, directionConfig);
+
+  const N = bundle.seed_cells.X.length;
+  const allCells = Array.from({ length: N }, (_, i) => i);
+  // Stratified 24-cell panel for fast Phase-1 full-atlas scan (~0.3s across 350 TFs)
+  const panelSize = Math.min(24, N);
+  const panelCells = [];
+  for (let k = 0; k < panelSize; k++) {
+    panelCells.push(Math.floor((k * N) / panelSize));
+  }
+
+  const simOpts = { fold, rounds, damping, useChromatinGate };
+  const koResults = [];
+  const oeResults = [];
+  const singleMap = new Map(); // "gene|mode" -> score
+
+  // Phase 1: Screen ALL TFs on stratified panel
+  for (const tf of bundle.tfs) {
+    const shKO = _rolloutSubset(bundle, adj, panelCells, [{ idx: tf.idx, mode: "ko" }], simOpts);
+    const scKO = _scoreShift(shKO, wDir, [tf.idx], genes);
+
+    const shOE = _rolloutSubset(bundle, adj, panelCells, [{ idx: tf.idx, mode: "oe" }], simOpts);
+    const scOE = _scoreShift(shOE, wDir, [tf.idx], genes);
+
+    const polarOk = (Math.abs(scKO.shift) < 1e-4 || Math.abs(scOE.shift) < 1e-4)
+      ? true
+      : (Math.sign(scKO.shift) !== Math.sign(scOE.shift));
+
+    koResults.push({
+      gene: tf.gene, idx: tf.idx, mode: "ko", nTargets: tf.n_targets, meanExpr: tf.mean_expr,
+      axisShift: scKO.shift, oppositeShift: scOE.shift, polarConsistent: polarOk,
+      activeTargets: scKO.active, topUp: scKO.bestUpGene, topDown: scKO.bestDnGene, exact: false,
+    });
+    oeResults.push({
+      gene: tf.gene, idx: tf.idx, mode: "oe", nTargets: tf.n_targets, meanExpr: tf.mean_expr,
+      axisShift: scOE.shift, oppositeShift: scKO.shift, polarConsistent: polarOk,
+      activeTargets: scOE.active, topUp: scOE.bestUpGene, topDown: scOE.bestDnGene, exact: false,
+    });
+  }
+
+  koResults.sort((a, b) => b.axisShift - a.axisShift);
+  oeResults.sort((a, b) => b.axisShift - a.axisShift);
+
+  // Phase 2: Exact full-seed-cell rescoring of Top 12 KO + Top 12 OE so scores match Studio 100%!
+  const refineN = Math.min(12, koResults.length);
+  for (let i = 0; i < refineN; i++) {
+    const rK = koResults[i];
+    const shK = _rolloutSubset(bundle, adj, allCells, [{ idx: rK.idx, mode: "ko" }], simOpts);
+    const scK = _scoreShift(shK, wDir, [rK.idx], genes);
+    rK.axisShift = scK.shift; rK.activeTargets = scK.active;
+    rK.topUp = scK.bestUpGene; rK.topDown = scK.bestDnGene; rK.exact = true;
+    singleMap.set(`${rK.gene}|ko`, rK.axisShift);
+
+    const rO = oeResults[i];
+    const shO = _rolloutSubset(bundle, adj, allCells, [{ idx: rO.idx, mode: "oe" }], simOpts);
+    const scO = _scoreShift(shO, wDir, [rO.idx], genes);
+    rO.axisShift = scO.shift; rO.activeTargets = scO.active;
+    rO.topUp = scO.bestUpGene; rO.topDown = scO.bestDnGene; rO.exact = true;
+    singleMap.set(`${rO.gene}|oe`, rO.axisShift);
+  }
+  koResults.sort((a, b) => b.axisShift - a.axisShift);
+  oeResults.sort((a, b) => b.axisShift - a.axisShift);
+
+  // Phase 3: Exact combinatorial screen over Top 4 KO & Top 4 OE (KO+OE, KO+KO, OE+OE)
+  const topKO = koResults.slice(0, Math.min(4, koResults.length));
+  const topOE = oeResults.slice(0, Math.min(4, oeResults.length));
+  const comboCandidates = [];
+  for (const a of topKO) {
+    for (const b of topOE) {
+      if (a.gene !== b.gene) comboCandidates.push([a, b, "KO + OE"]);
+    }
+  }
+  for (let i = 0; i < topKO.length; i++) {
+    for (let j = i + 1; j < topKO.length; j++) {
+      comboCandidates.push([topKO[i], topKO[j], "Double KO"]);
+    }
+  }
+  for (let i = 0; i < topOE.length; i++) {
+    for (let j = i + 1; j < topOE.length; j++) {
+      comboCandidates.push([topOE[i], topOE[j], "Double OE"]);
+    }
+  }
+
+  const comboResults = [];
+  for (const [a, b, kind] of comboCandidates) {
+    const sh = _rolloutSubset(
+      bundle, adj, allCells,
+      [{ idx: a.idx, mode: a.mode }, { idx: b.idx, mode: b.mode }],
+      simOpts
+    );
+    const sc = _scoreShift(sh, wDir, [a.idx, b.idx], genes);
+    const bestSingle = Math.max(a.axisShift, b.axisShift, 1e-6);
+    comboResults.push({
+      label: `${a.gene} ${a.mode.toUpperCase()} + ${b.gene} ${b.mode.toUpperCase()}`,
+      kind,
+      perts: [{ gene: a.gene, mode: a.mode }, { gene: b.gene, mode: b.mode }],
+      axisShift: sc.shift,
+      bestSingle,
+      gainOverSingle: sc.shift / bestSingle,
+      activeTargets: sc.active,
+      topUp: sc.bestUpGene,
+      topDown: sc.bestDnGene,
+    });
+  }
+  comboResults.sort((a, b) => b.axisShift - a.axisShift);
+
+  const nPolarChecked = koResults.filter(r => Math.abs(r.axisShift) > 1e-4 && Math.abs(r.oppositeShift) > 1e-4).length;
+  const nPolarOk = koResults.filter(r => Math.abs(r.axisShift) > 1e-4 && Math.abs(r.oppositeShift) > 1e-4 && r.polarConsistent).length;
+
+  return {
+    elapsedMs: performance.now() - t0,
+    directionLabel,
+    nTFsScreened: bundle.tfs.length,
+    polarityConsistentPct: nPolarChecked > 0 ? (100.0 * nPolarOk / nPolarChecked) : 100.0,
+    koResults,
+    oeResults,
+    comboResults: comboResults.slice(0, 15),
+  };
+}
+
+
+/* =========================================================================
  * Bring Your Own Dataset (BYOD): Full In-Browser CG-CDM Fitting Engine
  * ========================================================================= */
 
-/** Solve symmetric positive-definite system A x = b via Cholesky decomposition. */
-function solveSPD(A, b, P) {
+/** Compute lower-triangular Cholesky factor L of SPD matrix A (P x P). */
+function factorCholesky(A, P) {
   const L = new Float64Array(P * P);
   for (let i = 0; i < P; i++) {
     for (let j = 0; j <= i; j++) {
       let sum = A[i * P + j];
       for (let k = 0; k < j; k++) sum -= L[i * P + k] * L[j * P + k];
-      if (i === j) {
-        L[i * P + j] = Math.sqrt(Math.max(sum, 1e-12));
-      } else {
-        L[i * P + j] = sum / L[j * P + j];
-      }
+      L[i * P + j] = (i === j) ? Math.sqrt(Math.max(sum, 1e-12)) : (sum / L[j * P + j]);
     }
   }
+  return L;
+}
+
+/** Solve (L L^T) x = b given pre-computed Cholesky factor L. */
+function solveCholesky(L, b, P) {
   const y = new Float64Array(P);
   for (let i = 0; i < P; i++) {
     let sum = b[i];
@@ -235,6 +493,11 @@ function solveSPD(A, b, P) {
     x[i] = sum / L[i * P + i];
   }
   return x;
+}
+
+/** Solve symmetric positive-definite system A x = b via Cholesky decomposition. */
+function solveSPD(A, b, P) {
+  return solveCholesky(factorCholesky(A, P), b, P);
 }
 
 /** Fast 2D PCA via randomized / power-iteration orthogonalization (no external dependencies!). */
@@ -477,48 +740,88 @@ export function fitCGCDMInBrowser(parsed, tfPriors, options = {}) {
     }
   }
 
-  onProgress(`Fitting Joint Partially-Linear Empirical-Bayes GRN (${tfIndices.length} TFs → ${G} genes)...`, 45);
+  onProgress(`Matching CollecTRI / SCENIC+ signed regulon priors (${tfIndices.length} TFs → ${G} genes)...`, 38);
 
-  // Build standardized predictor matrix Z_pred: (N x P_aug), including z_stress nuisance column
+  // Build per-target signed prior lookup from tfPriors.signed_priors_by_tf (if enabled)
+  const useSignedPrior = options.useSignedPrior !== false && Boolean(tfPriors.signed_priors_by_tf);
+  const geneUpperToIdx = new Map();
+  for (let g = 0; g < G; g++) geneUpperToIdx.set(genes[g].toUpperCase(), g);
+
+  // targetIdx -> Map(localTfPos -> sign (+1 or -1))
+  const targetPriorMap = Array.from({ length: G }, () => null);
+  let totalPriorAnchorsMatched = 0;
+  if (useSignedPrior) {
+    const priorDict = tfPriors.signed_priors_by_tf;
+    for (let j = 0; j < tfIndices.length; j++) {
+      const fi = tfIndices[j];
+      if (stressCollinear.has(fi)) continue; // Stress-collinear TFs NEVER receive prior boost!
+      const tfU = genes[fi].toUpperCase();
+      const entries = priorDict[tfU];
+      if (!entries) continue;
+      for (let e = 0; e < entries.length; e++) {
+        const token = entries[e];
+        const sgn = token.charCodeAt(0) === 45 ? -1 : 1; // '-' is 45
+        const tgtU = token.slice(1);
+        const gi = geneUpperToIdx.get(tgtU);
+        if (gi !== undefined && gi !== fi) {
+          if (!targetPriorMap[gi]) targetPriorMap[gi] = new Map();
+          targetPriorMap[gi].set(j, sgn);
+          totalPriorAnchorsMatched++;
+        }
+      }
+    }
+  }
+
+  onProgress(`Fitting Hierarchical Empirical-Bayes GRN (${totalPriorAnchorsMatched.toLocaleString()} signed prior anchors matched)...`, 55);
+
+  // Build standardized predictor matrix Xstd: (N x P_aug), including unpenalized z_stress nuisance column
   const P = tfIndices.length;
   const hasStress = zStress !== null;
   const Paug = P + (hasStress ? 1 : 0);
+  const alphaEff = alphaRidge * (N / 300.0);
 
-  // Standardized TF columns * sqrt(tau2)
-  const sTau = new Float64Array(Paug);
-  for (let j = 0; j < P; j++) {
-    sTau[j] = stressCollinear.has(tfIndices[j]) ? Math.sqrt(0.35) : 1.0;
-  }
-  if (hasStress) sTau[P] = Math.sqrt(15.0);
-
-  const Xw = Array.from({ length: N }, (_, c) => {
+  const Xstd = Array.from({ length: N }, (_, c) => {
     const row = new Float64Array(Paug);
     for (let j = 0; j < P; j++) {
       const fi = tfIndices[j];
-      row[j] = ((X[c][fi] - means[fi]) / stds[fi]) * sTau[j];
+      row[j] = (X[c][fi] - means[fi]) / stds[fi];
     }
-    if (hasStress) row[P] = zStress[c] * sTau[P];
+    if (hasStress) row[P] = zStress[c];
     return row;
   });
 
-  // Compute shared Gram matrix G_m = Xw^T Xw + alpha * I ONCE (O(N * P^2) — ~0.1s!)
-  const Gram = new Float64Array(Paug * Paug);
+  // Compute unweighted Gram matrix G0 = Xstd^T Xstd ONCE (O(N * P^2))!
+  const G0 = new Float64Array(Paug * Paug);
   for (let c = 0; c < N; c++) {
-    const row = Xw[c];
+    const row = Xstd[c];
     for (let i = 0; i < Paug; i++) {
       const ri = row[i];
-      for (let j = i; j < Paug; j++) Gram[i * Paug + j] += ri * row[j];
+      for (let j = i; j < Paug; j++) G0[i * Paug + j] += ri * row[j];
     }
   }
   for (let i = 0; i < Paug; i++) {
-    for (let j = 0; j < i; j++) Gram[i * Paug + j] = Gram[j * Paug + i];
-    Gram[i * Paug + i] += alphaRidge * (N / 300.0);
+    for (let j = 0; j < i; j++) G0[i * Paug + j] = G0[j * Paug + i];
   }
 
-  // Solve for every target gene g simultaneously via single shared Cholesky factor!
+  // Base diagonal penalties: alpha / tau2_base (tau2=0.50 unanchored, 0.35 stress-guarded, 15.0 stress nuisance)
+  const basePen = new Float64Array(Paug);
+  for (let j = 0; j < P; j++) {
+    const tau2 = stressCollinear.has(tfIndices[j]) ? 0.35 : 0.50;
+    basePen[j] = alphaEff / tau2;
+  }
+  if (hasStress) basePen[P] = alphaEff / 15.0;
+
+  // Pre-factor L_base ONCE for all genes without matched prior anchors!
+  const Gbase = new Float64Array(G0);
+  for (let i = 0; i < Paug; i++) Gbase[i * Paug + i] += basePen[i];
+  const Lbase = factorCholesky(Gbase, Paug);
+
+  // Solve per-target Hierarchical Empirical-Bayes Partially-Linear Ridge:
+  // (G0 + alpha * diag(1 / tau2_g)) beta_std = Xstd^T y_g
   const wRows = [], wCols = [], wVals = [];
   const tfOutDeg = new Int32Array(G);
   const rhs = new Float64Array(Paug);
+  const Gwork = new Float64Array(Paug * Paug);
 
   for (let g = 0; g < G; g++) {
     if (dets[g] < 0.03 || stds[g] <= 1e-6) continue;
@@ -526,15 +829,30 @@ export function fitCGCDMInBrowser(parsed, tfPriors, options = {}) {
     const mg = means[g];
     for (let c = 0; c < N; c++) {
       const yc = X[c][g] - mg;
-      const row = Xw[c];
+      const row = Xstd[c];
       for (let j = 0; j < Paug; j++) rhs[j] += row[j] * yc;
     }
-    const uSol = solveSPD(Gram, rhs, Paug);
+
+    const priorsHere = targetPriorMap[g];
+    let betaStd;
+    if (!priorsHere || priorsHere.size === 0) {
+      betaStd = solveCholesky(Lbase, rhs, Paug);
+    } else {
+      Gwork.set(Gbase);
+      // Empirical-Bayes prior variance boost: tau2 = 2.5 if empirical sign agrees with CollecTRI/SCENIC+, else 1.2
+      for (const [j, sgn] of priorsHere.entries()) {
+        const empCorr = rhs[j] / (N * stds[g] + 1e-12);
+        const tau2 = (empCorr * sgn >= -0.02) ? 2.5 : 1.2;
+        Gwork[j * Paug + j] = G0[j * Paug + j] + (alphaEff / tau2);
+      }
+      betaStd = solveSPD(Gwork, rhs, Paug);
+    }
+
     // Recover raw-scale TF weights (discarding stress nuisance column P!)
     for (let j = 0; j < P; j++) {
       const fi = tfIndices[j];
       if (fi === g) continue;
-      const bRaw = Math.max(-1.0, Math.min(1.0, (uSol[j] * sTau[j]) / stds[fi]));
+      const bRaw = Math.max(-1.0, Math.min(1.0, betaStd[j] / stds[fi]));
       if (Math.abs(bRaw) >= 0.004) {
         wRows.push(fi);
         wCols.push(g);
@@ -544,10 +862,32 @@ export function fitCGCDMInBrowser(parsed, tfPriors, options = {}) {
     }
   }
 
-  onProgress("Computing 2D PCA cell-state manifold & packaging interactive simulator...", 82);
+  onProgress("Computing 2D PCA cell-state manifold & stage centroids...", 82);
   const pca = compute2DPCA(X, N, G);
   // Use PC1 loading vector as automatic primary biological trajectory axis!
   const wAxis = pca.comp0.map(v => Number(v.toFixed(5)));
+
+  // Compute per-stage/cluster mean expression centroids (enables arbitrary Source -> Target screening!)
+  const stageMeans = {};
+  const stageCounts = {};
+  for (let c = 0; c < N; c++) {
+    const st = stages[c] || "All Cells";
+    if (!stageMeans[st]) {
+      stageMeans[st] = new Float64Array(G);
+      stageCounts[st] = 0;
+    }
+    stageCounts[st]++;
+    const row = X[c];
+    const acc = stageMeans[st];
+    for (let g = 0; g < G; g++) acc[g] += row[g];
+  }
+  const cleanStageMeans = {};
+  for (const st of Object.keys(stageMeans)) {
+    if (stageCounts[st] >= 5) {
+      const inv = 1.0 / stageCounts[st];
+      cleanStageMeans[st] = Array.from(stageMeans[st], v => Number((v * inv).toFixed(3)));
+    }
+  }
 
   const nSeed = Math.min(160, N);
   const seedX = X.slice(0, nSeed).map(r => Array.from(r).map(v => Number(v.toFixed(3))));
@@ -577,7 +917,7 @@ export function fitCGCDMInBrowser(parsed, tfPriors, options = {}) {
   return {
     id: "custom_uploaded",
     title: `${datasetName} (Fitted In-Browser)`,
-    subtitle: `${N} cells × ${G} genes | ${tfsMeta.length} active TFs | ${wVals.length.toLocaleString()} edges | Fit time: ${((performance.now() - t0) / 1000).toFixed(2)}s | ${normalized ? "Auto log1p(CP10K)" : "Pre-normalized"} | Stress-guarded TFs: ${stressCollinear.size}`,
+    subtitle: `${N} cells × ${G} genes | ${tfsMeta.length} active TFs | ${wVals.length.toLocaleString()} edges | ${totalPriorAnchorsMatched.toLocaleString()} CollecTRI/SCENIC+ signed prior anchors | Stress-guarded TFs: ${stressCollinear.size} | Fit: ${((performance.now() - t0) / 1000).toFixed(2)}s`,
     species: "Custom Dataset",
     has_atac: false,
     axis_name: "Primary Transcriptional Axis (PC1 Shift)",
@@ -588,6 +928,8 @@ export function fitCGCDMInBrowser(parsed, tfPriors, options = {}) {
     tfs: tfsMeta,
     presets,
     w_axis: wAxis,
+    stage_means: cleanStageMeans,
+    prior_anchors_matched: totalPriorAnchorsMatched,
     upper_bound: Array.from(ub).map(v => Number(v.toFixed(3))),
     gene_gate_lambda: new Array(G).fill(1.0),
     W_sparse: { rows: wRows, cols: wCols, vals: wVals },

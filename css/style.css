@@ -382,6 +382,59 @@ th {
 .pill-up { background: rgba(16, 185, 129, 0.2); color: #34d399; }
 .pill-dn { background: rgba(239, 68, 68, 0.2); color: #f87171; }
 .pill-gate { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+.pill-combo { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+
+.subtab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subtab-btn {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.subtab-btn:hover { color: var(--text); border-color: #4f6cb0; }
+.subtab-btn.active {
+  background: rgba(59, 130, 246, 0.25);
+  color: #fff;
+  border-color: var(--accent-2);
+}
+
+.btn-mini {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-mini:hover {
+  background: var(--accent-2);
+  color: #fff;
+}
+
+.info-note {
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 0.77rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
 
 /* Upload Tab */
 .upload-grid {

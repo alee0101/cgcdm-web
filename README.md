@@ -6,7 +6,8 @@ A 100% client-side, zero-install web application for **CG-CDM (Chromatin-Gated, 
 
 ## Features
 - **Instant Multiome Perturbation Studio:** Explore pre-fitted real paired multiome models (**Mouse Heart E8.5–E16.5 VCMs** and **Human PBMC 10k Multiome**) with single KO, adjustable linear-space OE (2×–10×), and combinatorial multi-TF cocktails (`KO + KO`, `OE + OE`, `KO + OE`), live cis-ATAC chromatin-gate toggle, 2D PCA trajectory shift map, diverging top Up/Down DEG waterfall chart, and 1-click CSV export.
-- **Bring Your Own Dataset (BYOD — 100% Local in Browser):** Drag-and-drop any single-cell `.csv`/`.tsv` expression matrix (or exported CG-CDM `.json` model bundle) to fit a confounder-debiased CG-CDM network directly inside the browser in 1–4 seconds—no data ever leaves the user's computer!
+- **1-Click Auto-Screen All TFs (KO + OE + Combinatorial Cocktails):** Automatically screen every transcription factor along either the built-in deconfounded axis or **any custom Source → Target cell-state transition** (`E16.5 → E8.5`, `Myeloid → Lymphoid`, or any two clusters in your uploaded CSV), rank top single KO/OE hits and synergistic pairs, jump straight into 2D PCA inspection, and export the full ranked CSV.
+- **Bring Your Own Dataset (BYOD — 100% Local in Browser with Real Signed Priors):** Drag-and-drop any single-cell `.csv`/`.tsv` expression matrix (or exported CG-CDM `.json` model bundle) to fit a **Hierarchical Empirical-Bayes, Stress-Debiased CG-CDM** backed by **65,589 bundled CollecTRI + SCENIC+ v2 signed TF–target prior edges** directly inside your browser in seconds—no data ever leaves your computer!
 
 ## Deploy to GitHub Pages in 3 Steps
 

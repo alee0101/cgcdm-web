@@ -1,6 +1,7 @@
 import {
   fitCGCDMInBrowser,
   parseExpressionTable,
+  screenAllTFs,
   simulatePerturbation,
 } from "./cgcdm_engine.js";
 
@@ -9,6 +10,8 @@ const state = {
   currentBundle: null,
   tfPriors: null,
   lastResult: null,
+  lastScreen: null,
+  screenSubtab: "ko",
   perts: [],
 };
 
@@ -36,6 +39,9 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
     document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "screen" && state.currentBundle && !state.lastScreen) {
+      runFullAtlasScreen();
+    }
   });
 });
 
@@ -83,6 +89,8 @@ function activateBundle(bundle) {
   } else if (bundle.tfs.length > 0) {
     state.perts = [{ gene: bundle.tfs[0].gene, mode: "ko" }];
   }
+  state.lastScreen = null;
+  syncScreenControls(bundle);
   renderPertBuilder();
   runCurrentSimulation();
 }
@@ -364,6 +372,7 @@ async function processCSVText(text, name) {
     const bundle = fitCGCDMInBrowser(parsed, priors, {
       datasetName: name,
       useStressControl: document.getElementById("byod-stress-toggle").checked,
+      useSignedPrior: document.getElementById("byod-prior-toggle").checked,
       customTFList,
       onProgress: setProgress,
     });
@@ -419,6 +428,224 @@ document.getElementById("load-demo-csv-btn").addEventListener("click", async () 
   const resp = await fetch("data/demo_cardiac_upload.csv");
   const text = await resp.text();
   await processCSVText(text, "demo_cardiac_upload.csv");
+});
+
+/* ==================== TAB 2: SCREEN ALL TFs (AUTO-DISCOVERY) ==================== */
+const screenDirMode = document.getElementById("screen-dir-mode");
+const screenBuiltinBox = document.getElementById("screen-builtin-box");
+const screenTransitionBox = document.getElementById("screen-transition-box");
+const screenFlipToggle = document.getElementById("screen-flip-toggle");
+const screenSourceStage = document.getElementById("screen-source-stage");
+const screenTargetStage = document.getElementById("screen-target-stage");
+const runScreenBtn = document.getElementById("run-screen-btn");
+const downloadScreenCsvBtn = document.getElementById("download-screen-csv-btn");
+const screenSearch = document.getElementById("screen-search");
+const screenThead = document.getElementById("screen-thead");
+const screenTbody = document.getElementById("screen-tbody");
+const screenAtlasSubtitle = document.getElementById("screen-atlas-subtitle");
+
+function syncScreenControls(bundle) {
+  screenAtlasSubtitle.textContent = `Active model: ${bundle.title} (${bundle.tfs.length} testable TFs)`;
+  const stages = bundle.stage_means ? Object.keys(bundle.stage_means) : [];
+  screenSourceStage.innerHTML = "";
+  screenTargetStage.innerHTML = "";
+  for (const st of stages) {
+    const o1 = document.createElement("option");
+    o1.value = st; o1.textContent = st;
+    screenSourceStage.appendChild(o1);
+    const o2 = document.createElement("option");
+    o2.value = st; o2.textContent = st;
+    screenTargetStage.appendChild(o2);
+  }
+  const hasStages = stages.length >= 2;
+  const transOpt = screenDirMode.querySelector('option[value="transition"]');
+  if (transOpt) transOpt.disabled = !hasStages;
+  if (hasStages) {
+    // Default Source -> Target: e.g. E16.5 -> E8.5 or Myeloid -> Lymphoid
+    screenSourceStage.value = stages[stages.length - 1];
+    screenTargetStage.value = stages[0];
+  } else {
+    screenDirMode.value = "builtin";
+    screenBuiltinBox.style.display = "block";
+    screenTransitionBox.style.display = "none";
+  }
+  downloadScreenCsvBtn.disabled = true;
+}
+
+screenDirMode.addEventListener("change", () => {
+  const isTrans = screenDirMode.value === "transition";
+  screenBuiltinBox.style.display = isTrans ? "none" : "block";
+  screenTransitionBox.style.display = isTrans ? "block" : "none";
+});
+
+document.querySelectorAll(".subtab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".subtab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.screenSubtab = btn.dataset.subtab;
+    if (state.lastScreen) renderScreenTable(state.lastScreen, screenSearch.value.trim().toLowerCase());
+  });
+});
+
+screenSearch.addEventListener("input", () => {
+  if (state.lastScreen) renderScreenTable(state.lastScreen, screenSearch.value.trim().toLowerCase());
+});
+
+function runFullAtlasScreen() {
+  const bundle = state.currentBundle;
+  if (!bundle) return;
+
+  const directionConfig = {
+    mode: screenDirMode.value,
+    flip: screenFlipToggle.checked,
+    sourceStage: screenSourceStage.value,
+    targetStage: screenTargetStage.value,
+  };
+
+  runScreenBtn.disabled = true;
+  runScreenBtn.textContent = "Screening All TFs...";
+  setTimeout(() => {
+    const res = screenAllTFs(bundle, {
+      directionConfig,
+      fold: Number(foldSlider.value),
+      rounds: Number(roundsSlider.value),
+      damping: Number(dampingSlider.value),
+      useChromatinGate: atacToggle.checked,
+    });
+    state.lastScreen = res;
+    runScreenBtn.disabled = false;
+    runScreenBtn.textContent = "Screen All TFs Now (KO + OE + Combos)";
+    downloadScreenCsvBtn.disabled = false;
+
+    // Update KPI cards
+    document.getElementById("skpi-ntfs").textContent = `${res.nTFsScreened} TFs`;
+    document.getElementById("skpi-dir-label").textContent = res.directionLabel;
+
+    const topK = res.koResults[0];
+    const topO = res.oeResults[0];
+    const bestSingle = (!topO || (topK && topK.axisShift >= topO.axisShift)) ? topK : topO;
+    if (bestSingle) {
+      document.getElementById("skpi-top-single").textContent = `${bestSingle.gene} ${bestSingle.mode.toUpperCase()}`;
+      document.getElementById("skpi-top-single-sub").textContent = `Shift: ${bestSingle.axisShift >= 0 ? "+" : ""}${bestSingle.axisShift.toFixed(4)} (${bestSingle.activeTargets} targets)`;
+    }
+
+    const topC = res.comboResults[0];
+    if (topC) {
+      document.getElementById("skpi-top-combo").textContent = topC.label;
+      document.getElementById("skpi-top-combo-sub").textContent = `Shift: ${topC.axisShift >= 0 ? "+" : ""}${topC.axisShift.toFixed(4)} (${topC.gainOverSingle.toFixed(2)}× best single)`;
+    }
+
+    document.getElementById("skpi-polar").textContent = `${res.polarityConsistentPct.toFixed(1)}%`;
+    document.getElementById("skpi-time").textContent = `Completed in ${(res.elapsedMs / 1000).toFixed(2)}s`;
+
+    renderScreenBarPlot("screen-ko-plot", res.koResults.slice(0, 12), "#ef4444", "KO");
+    renderScreenBarPlot("screen-oe-plot", res.oeResults.slice(0, 12), "#10b981", "OE");
+    renderScreenTable(res, screenSearch.value.trim().toLowerCase());
+  }, 20);
+}
+
+runScreenBtn.addEventListener("click", runFullAtlasScreen);
+
+function renderScreenBarPlot(domId, items, color, modeTag) {
+  const rev = items.slice().reverse();
+  Plotly.newPlot(domId, [{
+    x: rev.map(r => r.axisShift),
+    y: rev.map(r => r.gene),
+    type: "bar",
+    orientation: "h",
+    marker: { color: rev.map(r => r.axisShift >= 0 ? color : "#64748b") },
+    hovertemplate: `<b>%{y} (${modeTag})</b><br>Target Shift: %{x:+.4f}<extra></extra>`,
+  }], {
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(18,26,48,0.4)",
+    font: { color: "#e2e8f0", size: 11 },
+    margin: { l: 74, r: 16, t: 12, b: 38 },
+    xaxis: { title: "Predicted Shift Toward Goal State", gridcolor: "#1e2c4f", zerolinecolor: "#64748b" },
+    yaxis: { automargin: true },
+  }, { responsive: true, displayModeBar: false });
+}
+
+function jumpToStudioWithPerts(perts) {
+  state.perts = perts.map(p => ({ gene: p.gene, mode: p.mode }));
+  renderPertBuilder();
+  runCurrentSimulation();
+  document.querySelector('.tab-btn[data-tab="studio"]').click();
+}
+
+function renderScreenTable(res, query = "") {
+  const sub = state.screenSubtab;
+  if (sub === "combo") {
+    screenThead.innerHTML = `
+      <tr>
+        <th>Rank</th>
+        <th>Combinatorial Cocktail</th>
+        <th>Type</th>
+        <th>Predicted Shift</th>
+        <th>Gain vs. Best Single</th>
+        <th>Top Up / Down Gene</th>
+        <th>Action</th>
+      </tr>`;
+    const rows = query
+      ? res.comboResults.filter(r => r.label.toLowerCase().includes(query))
+      : res.comboResults;
+    screenTbody.innerHTML = rows.map((r, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><strong>${r.label}</strong></td>
+        <td><span class="pill pill-combo">${r.kind}</span></td>
+        <td class="${r.axisShift >= 0 ? "pos" : "neg"}"><strong>${r.axisShift >= 0 ? "+" : ""}${r.axisShift.toFixed(4)}</strong></td>
+        <td><span class="pill pill-up">${r.gainOverSingle.toFixed(2)}&times;</span></td>
+        <td><span class="pos">${r.topUp}</span> / <span class="neg">${r.topDown}</span></td>
+        <td><button class="btn-mini" data-combo-idx="${i}">Simulate &rarr;</button></td>
+      </tr>
+    `).join("");
+    screenTbody.querySelectorAll("button[data-combo-idx]").forEach(b => {
+      const r = rows[Number(b.dataset.comboIdx)];
+      b.addEventListener("click", () => jumpToStudioWithPerts(r.perts));
+    });
+    return;
+  }
+
+  const list = sub === "ko" ? res.koResults : res.oeResults;
+  const rows = query ? list.filter(r => r.gene.toLowerCase().includes(query)) : list;
+  screenThead.innerHTML = `
+    <tr>
+      <th>Rank</th>
+      <th>TF Symbol</th>
+      <th>Mode</th>
+      <th>Predicted Shift</th>
+      <th>KO/OE Polarity</th>
+      <th>Top Up / Down Target</th>
+      <th>Action</th>
+    </tr>`;
+  screenTbody.innerHTML = rows.slice(0, 100).map((r, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${r.gene}</strong> <span style="font-size:0.72rem; color:#94a3b8;">(${r.nTargets} targets)</span></td>
+      <td><span class="pill ${r.mode === "ko" ? "pill-dn" : "pill-up"}">${r.mode.toUpperCase()}</span></td>
+      <td class="${r.axisShift >= 0 ? "pos" : "neg"}"><strong>${r.axisShift >= 0 ? "+" : ""}${r.axisShift.toFixed(4)}</strong></td>
+      <td><span class="pill ${r.polarConsistent ? "pill-gate" : "pill-dn"}">${r.polarConsistent ? "Consistent" : "Mixed"}</span></td>
+      <td><span class="pos">${r.topUp}</span> / <span class="neg">${r.topDown}</span></td>
+      <td><button class="btn-mini" data-tf-gene="${r.gene}" data-tf-mode="${r.mode}">Simulate &rarr;</button></td>
+    </tr>
+  `).join("");
+  screenTbody.querySelectorAll("button[data-tf-gene]").forEach(b => {
+    b.addEventListener("click", () => jumpToStudioWithPerts([{ gene: b.dataset.tfGene, mode: b.dataset.tfMode }]));
+  });
+}
+
+downloadScreenCsvBtn.addEventListener("click", () => {
+  if (!state.lastScreen) return;
+  const r = state.lastScreen;
+  const lines = ["category,rank,perturbation,predicted_shift,polarity_or_synergy,active_targets,top_up,top_down"];
+  r.koResults.forEach((x, i) => lines.push(`single_ko,${i + 1},${x.gene}_KO,${x.axisShift.toFixed(6)},${x.polarConsistent ? "consistent" : "mixed"},${x.activeTargets},${x.topUp},${x.topDown}`));
+  r.oeResults.forEach((x, i) => lines.push(`single_oe,${i + 1},${x.gene}_OE,${x.axisShift.toFixed(6)},${x.polarConsistent ? "consistent" : "mixed"},${x.activeTargets},${x.topUp},${x.topDown}`));
+  r.comboResults.forEach((x, i) => lines.push(`combo,${i + 1},"${x.label}",${x.axisShift.toFixed(6)},${x.gainOverSingle.toFixed(3)}x,${x.activeTargets},${x.topUp},${x.topDown}`));
+  const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = `CG_CDM_FullScreen_${state.currentBundle.id}.csv`;
+  a.click(); URL.revokeObjectURL(url);
 });
 
 // Boot application

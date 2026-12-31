@@ -19,8 +19,9 @@
       </div>
       <nav class="tabs">
         <button class="tab-btn active" data-tab="studio">1. Perturbation Studio</button>
-        <button class="tab-btn" data-tab="upload">2. Upload Your Dataset (BYOD)</button>
-        <button class="tab-btn" data-tab="benchmarks">3. Benchmarks &amp; Python API</button>
+        <button class="tab-btn" data-tab="screen">2. Screen All TFs</button>
+        <button class="tab-btn" data-tab="upload">3. Upload Dataset (BYOD)</button>
+        <button class="tab-btn" data-tab="benchmarks">4. Benchmarks &amp; API</button>
       </nav>
     </div>
   </header>
@@ -140,7 +141,101 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 2: UPLOAD YOUR OWN DATASET (BYOD) ==================== -->
+    <!-- ==================== TAB 2: SCREEN ALL TFs (AUTO-DISCOVERY) ==================== -->
+    <section id="tab-screen" class="tab-panel">
+      <div class="studio-grid">
+        <aside class="card">
+          <h2>Auto-Screen All TFs</h2>
+          <p class="subtext" id="screen-atlas-subtitle">Automatically ranks every TF (Single KO, Single OE, and Top Combinatorial Cocktails) to discover top regulators driving your target cell-state shift.</p>
+
+          <label class="field-label" for="screen-dir-mode">Target Biological Direction</label>
+          <select id="screen-dir-mode">
+            <option value="builtin">Built-in Deconfounded Axis</option>
+            <option value="transition">Custom State Transition (Cluster A &rarr; Cluster B)</option>
+          </select>
+
+          <div id="screen-builtin-box">
+            <div class="toggle-row" style="margin-top:10px;">
+              <span>Reverse Axis Direction</span>
+              <input id="screen-flip-toggle" type="checkbox" />
+            </div>
+          </div>
+
+          <div id="screen-transition-box" style="display:none;">
+            <label class="field-label" for="screen-source-stage">Source Cell State (Start)</label>
+            <select id="screen-source-stage"></select>
+            <label class="field-label" for="screen-target-stage">Target Cell State (Desired Goal)</label>
+            <select id="screen-target-stage"></select>
+          </div>
+
+          <button id="run-screen-btn" class="btn btn-primary">Screen All TFs Now (KO + OE + Combos)</button>
+          <button id="download-screen-csv-btn" class="btn btn-secondary" style="width:100%; margin-top:10px; font-size:0.8rem;" disabled>Download Full Ranked Screen CSV</button>
+
+          <div class="info-note" style="margin-top:14px;">
+            <strong>How ranking works:</strong> Phase 1 scans every TF across a stratified cell panel; Phase 2 re-scores Top-12 KO, Top-12 OE, and Top combinatorial pairs across <strong>all seed cells</strong> with exact zero-drift clamped rollouts and cis-ATAC gating. Click <strong>Simulate &rarr;</strong> on any hit to open its 2D PCA trajectory and DEG cascade.
+          </div>
+        </aside>
+
+        <div>
+          <div class="kpi-strip">
+            <div class="kpi">
+              <div class="kpi-label">TFs Screened (KO &amp; OE)</div>
+              <div class="kpi-val neu" id="skpi-ntfs">—</div>
+              <div class="kpi-sub" id="skpi-dir-label">Click Screen All TFs</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">#1 Single TF Hit</div>
+              <div class="kpi-val pos" id="skpi-top-single">—</div>
+              <div class="kpi-sub" id="skpi-top-single-sub">—</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">#1 Combinatorial Hit</div>
+              <div class="kpi-val pos" id="skpi-top-combo">—</div>
+              <div class="kpi-sub" id="skpi-top-combo-sub">—</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">KO / OE Polarity Agreement</div>
+              <div class="kpi-val neu" id="skpi-polar">—</div>
+              <div class="kpi-sub" id="skpi-time">—</div>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="card">
+              <h2>Top 12 Single Knockout (KO) Hits</h2>
+              <p class="subtext">TFs whose knockout most strongly drives the target state transition.</p>
+              <div id="screen-ko-plot" class="plot-box" style="height:350px;"></div>
+            </div>
+            <div class="card">
+              <h2>Top 12 Single Overexpression (OE) Hits</h2>
+              <p class="subtext">TFs whose linear-space OE most strongly drives the target state transition.</p>
+              <div id="screen-oe-plot" class="plot-box" style="height:350px;"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="table-toolbar">
+              <div class="subtab-bar">
+                <button class="subtab-btn active" data-subtab="ko">Single KO Leaderboard</button>
+                <button class="subtab-btn" data-subtab="oe">Single OE Leaderboard</button>
+                <button class="subtab-btn" data-subtab="combo">Combinatorial Cocktails (Top Synergy)</button>
+              </div>
+              <input id="screen-search" type="text" placeholder="Filter TF symbol..." style="max-width:220px;" />
+            </div>
+            <div class="table-wrap" style="max-height:360px;">
+              <table>
+                <thead id="screen-thead"></thead>
+                <tbody id="screen-tbody">
+                  <tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:24px;">Click <strong>Screen All TFs Now</strong> to rank every transcription factor in the active atlas or uploaded dataset.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: UPLOAD YOUR OWN DATASET (BYOD) ==================== -->
     <section id="tab-upload" class="tab-panel">
       <div class="upload-grid">
         <div class="card">
@@ -167,6 +262,11 @@
           </div>
 
           <div class="toggle-row" style="margin-top:14px;">
+            <span>Use Built-in CollecTRI + SCENIC+ v2 Signed Regulon Priors (65k+ edges, Mouse &amp; Human)</span>
+            <input id="byod-prior-toggle" type="checkbox" checked />
+          </div>
+
+          <div class="toggle-row" style="margin-top:8px;">
             <span>Enable Joint IEG Dissociation-Stress Debiasing (recommended for primary tissue)</span>
             <input id="byod-stress-toggle" type="checkbox" checked />
           </div>
