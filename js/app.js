@@ -182,12 +182,81 @@ function runCurrentSimulation() {
   renderDEGTable(res, degSearch.value.trim().toLowerCase());
 }
 
+// Monochrome B&W Theme Helper (Light B&W default <-> Dark B&W invert)
+function isDarkMono() {
+  return document.documentElement.getAttribute("data-theme") === "dark";
+}
+
+function monoPlotTheme() {
+  if (isDarkMono()) {
+    return {
+      paper: "#0a0a0a",
+      plot: "#000000",
+      font: "#f5f5f5",
+      grid: "#222222",
+      zero: "#525252",
+      stages: ["#525252", "#858585", "#b8b8b8", "#3f3f3f", "#d4d4d4"],
+      vectorLine: "rgba(255, 255, 255, 0.72)",
+      vectorTip: "#ffffff",
+      vectorTipLine: "#000000",
+      upFill: "#f5f5f5",
+      upLine: "#ffffff",
+      dnFill: "#1a1a1a",
+      dnLine: "#e5e5e5",
+      koFill: "#f5f5f5",
+      oeFill: "#737373",
+      barBorder: "#e5e5e5",
+    };
+  }
+  return {
+    paper: "#ffffff",
+    plot: "#fafafa",
+    font: "#0a0a0a",
+    grid: "#e5e5e5",
+    zero: "#737373",
+    stages: ["#bdbdbd", "#8a8a8a", "#525252", "#d4d4d4", "#333333"],
+    vectorLine: "rgba(10, 10, 10, 0.68)",
+    vectorTip: "#0a0a0a",
+    vectorTipLine: "#ffffff",
+    upFill: "#111111",
+    upLine: "#000000",
+    dnFill: "#e5e5e5",
+    dnLine: "#171717",
+    koFill: "#111111",
+    oeFill: "#737373",
+    barBorder: "#111111",
+  };
+}
+
+const themeToggleBtn = document.getElementById("theme-toggle-btn");
+if (themeToggleBtn) {
+  themeToggleBtn.addEventListener("click", () => {
+    const nextDark = !isDarkMono();
+    if (nextDark) {
+      document.documentElement.setAttribute("data-theme", "dark");
+      themeToggleBtn.textContent = "Light B&W";
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      themeToggleBtn.textContent = "Dark B&W";
+    }
+    if (state.currentBundle && state.lastResult) {
+      renderPCAPlot(state.currentBundle, state.lastResult);
+      renderDEGPlot(state.lastResult);
+    }
+    if (state.lastScreen) {
+      renderScreenBarPlot("screen-ko-plot", state.lastScreen.koResults.slice(0, 12), "ko", "KO");
+      renderScreenBarPlot("screen-oe-plot", state.lastScreen.oeResults.slice(0, 12), "oe", "OE");
+    }
+  });
+}
+
 function renderPCAPlot(bundle, res) {
-  const stagePalette = ["#64748b", "#38bdf8", "#a78bfa", "#fbbf24", "#34d399"];
+  const th = monoPlotTheme();
+  const stageSymbols = ["circle", "diamond", "square", "triangle-up", "cross"];
   const stages = Array.from(new Set(bundle.bg_cells.stage));
   const traces = [];
 
-  // Background trajectory manifold by stage/lineage
+  // Background trajectory manifold by stage/lineage (grayscale + distinct marker symbols)
   stages.forEach((st, idx) => {
     const xs = [], ys = [];
     for (let i = 0; i < bundle.bg_cells.stage.length; i++) {
@@ -198,12 +267,17 @@ function renderPCAPlot(bundle, res) {
     }
     traces.push({
       x: xs, y: ys, mode: "markers", type: "scatter", name: st,
-      marker: { size: 5.5, opacity: 0.35, color: stagePalette[idx % stagePalette.length] },
+      marker: {
+        size: 5.5,
+        opacity: 0.45,
+        color: th.stages[idx % th.stages.length],
+        symbol: stageSymbols[idx % stageSymbols.length],
+      },
       hoverinfo: "name",
     });
   });
 
-  // Shift line segments (amplified visually if tiny so direction is unmistakable while hover shows exact shift)
+  // Shift line segments
   const N = bundle.seed_cells.x.length;
   let meanMag = 0.0;
   for (let i = 0; i < N; i++) meanMag += Math.hypot(res.dxArr[i], res.dyArr[i]);
@@ -224,30 +298,31 @@ function renderPCAPlot(bundle, res) {
 
   traces.push({
     x: lineX, y: lineY, mode: "lines", type: "scatter", name: `Shift vectors (${visScale.toFixed(1)}× vis)`,
-    line: { color: "rgba(239, 68, 68, 0.55)", width: 1.4 },
+    line: { color: th.vectorLine, width: 1.4 },
     hoverinfo: "skip",
   });
 
   traces.push({
     x: tipX, y: tipY, mode: "markers", type: "scatter", name: "Perturbed state",
-    marker: { size: 6.5, color: "#ef4444", line: { color: "#fff", width: 0.6 } },
+    marker: { size: 6.5, color: th.vectorTip, line: { color: th.vectorTipLine, width: 0.9 } },
     hoverinfo: "skip",
   });
 
   const pertTitle = res.perturbations.map(p => `${p.gene} (${p.mode.toUpperCase()})`).join(" + ");
   Plotly.newPlot("pca-plot", traces, {
-    paper_bgcolor: "rgba(0,0,0,0)",
-    plot_bgcolor: "rgba(18,26,48,0.4)",
-    font: { color: "#e2e8f0", size: 11 },
-    title: { text: pertTitle, font: { size: 13, color: "#f8fafc" } },
+    paper_bgcolor: th.paper,
+    plot_bgcolor: th.plot,
+    font: { color: th.font, size: 11 },
+    title: { text: pertTitle, font: { size: 13, color: th.font } },
     margin: { l: 46, r: 14, t: 36, b: 42 },
-    xaxis: { title: `PC1 (${(bundle.pca.var_ratio[0] * 100).toFixed(1)}%)`, gridcolor: "#1e2c4f", zerolinecolor: "#334155" },
-    yaxis: { title: `PC2 (${(bundle.pca.var_ratio[1] * 100).toFixed(1)}%)`, gridcolor: "#1e2c4f", zerolinecolor: "#334155" },
+    xaxis: { title: `PC1 (${(bundle.pca.var_ratio[0] * 100).toFixed(1)}%)`, gridcolor: th.grid, zerolinecolor: th.zero },
+    yaxis: { title: `PC2 (${(bundle.pca.var_ratio[1] * 100).toFixed(1)}%)`, gridcolor: th.grid, zerolinecolor: th.zero },
     legend: { orientation: "h", y: -0.22, font: { size: 10 } },
   }, { responsive: true, displayModeBar: false });
 }
 
 function renderDEGPlot(res) {
+  const th = monoPlotTheme();
   const topUp = res.topUp.slice(0, 10).reverse();
   const topDn = res.topDown.slice(0, 10);
   const combined = [...topDn, ...topUp];
@@ -258,17 +333,21 @@ function renderDEGPlot(res) {
     type: "bar",
     orientation: "h",
     marker: {
-      color: combined.map(d => d.shift >= 0 ? "#10b981" : "#ef4444"),
+      color: combined.map(d => d.shift >= 0 ? th.upFill : th.dnFill),
+      line: {
+        color: combined.map(d => d.shift >= 0 ? th.upLine : th.dnLine),
+        width: 1.2,
+      },
     },
     hovertemplate: "<b>%{y}</b><br>Predicted &Delta;: %{x:+.4f}<extra></extra>",
   };
 
   Plotly.newPlot("deg-plot", [trace], {
-    paper_bgcolor: "rgba(0,0,0,0)",
-    plot_bgcolor: "rgba(18,26,48,0.4)",
-    font: { color: "#e2e8f0", size: 11 },
+    paper_bgcolor: th.paper,
+    plot_bgcolor: th.plot,
+    font: { color: th.font, size: 11 },
     margin: { l: 78, r: 18, t: 18, b: 42 },
-    xaxis: { title: "Mean Predicted Expression Shift (log1p CP10K)", gridcolor: "#1e2c4f", zerolinecolor: "#64748b" },
+    xaxis: { title: "Mean Predicted Expression Shift (log1p CP10K)", gridcolor: th.grid, zerolinecolor: th.zero },
     yaxis: { automargin: true },
   }, { responsive: true, displayModeBar: false });
 }
@@ -538,29 +617,34 @@ function runFullAtlasScreen() {
     document.getElementById("skpi-polar").textContent = `${res.polarityConsistentPct.toFixed(1)}%`;
     document.getElementById("skpi-time").textContent = `Completed in ${(res.elapsedMs / 1000).toFixed(2)}s`;
 
-    renderScreenBarPlot("screen-ko-plot", res.koResults.slice(0, 12), "#ef4444", "KO");
-    renderScreenBarPlot("screen-oe-plot", res.oeResults.slice(0, 12), "#10b981", "OE");
+    renderScreenBarPlot("screen-ko-plot", res.koResults.slice(0, 12), "ko", "KO");
+    renderScreenBarPlot("screen-oe-plot", res.oeResults.slice(0, 12), "oe", "OE");
     renderScreenTable(res, screenSearch.value.trim().toLowerCase());
   }, 20);
 }
 
 runScreenBtn.addEventListener("click", runFullAtlasScreen);
 
-function renderScreenBarPlot(domId, items, color, modeTag) {
+function renderScreenBarPlot(domId, items, kind, modeTag) {
+  const th = monoPlotTheme();
   const rev = items.slice().reverse();
+  const activeFill = kind === "ko" ? th.koFill : th.oeFill;
   Plotly.newPlot(domId, [{
     x: rev.map(r => r.axisShift),
     y: rev.map(r => r.gene),
     type: "bar",
     orientation: "h",
-    marker: { color: rev.map(r => r.axisShift >= 0 ? color : "#64748b") },
+    marker: {
+      color: rev.map(r => r.axisShift >= 0 ? activeFill : th.dnFill),
+      line: { color: th.barBorder, width: 1.0 },
+    },
     hovertemplate: `<b>%{y} (${modeTag})</b><br>Target Shift: %{x:+.4f}<extra></extra>`,
   }], {
-    paper_bgcolor: "rgba(0,0,0,0)",
-    plot_bgcolor: "rgba(18,26,48,0.4)",
-    font: { color: "#e2e8f0", size: 11 },
+    paper_bgcolor: th.paper,
+    plot_bgcolor: th.plot,
+    font: { color: th.font, size: 11 },
     margin: { l: 74, r: 16, t: 12, b: 38 },
-    xaxis: { title: "Predicted Shift Toward Goal State", gridcolor: "#1e2c4f", zerolinecolor: "#64748b" },
+    xaxis: { title: "Predicted Shift Toward Goal State", gridcolor: th.grid, zerolinecolor: th.zero },
     yaxis: { automargin: true },
   }, { responsive: true, displayModeBar: false });
 }
@@ -621,7 +705,7 @@ function renderScreenTable(res, query = "") {
   screenTbody.innerHTML = rows.slice(0, 100).map((r, i) => `
     <tr>
       <td>${i + 1}</td>
-      <td><strong>${r.gene}</strong> <span style="font-size:0.72rem; color:#94a3b8;">(${r.nTargets} targets)</span></td>
+      <td><strong>${r.gene}</strong> <span style="font-size:0.72rem; color:var(--muted);">(${r.nTargets} targets)</span></td>
       <td><span class="pill ${r.mode === "ko" ? "pill-dn" : "pill-up"}">${r.mode.toUpperCase()}</span></td>
       <td class="${r.axisShift >= 0 ? "pos" : "neg"}"><strong>${r.axisShift >= 0 ? "+" : ""}${r.axisShift.toFixed(4)}</strong></td>
       <td><span class="pill ${r.polarConsistent ? "pill-gate" : "pill-dn"}">${r.polarConsistent ? "Consistent" : "Mixed"}</span></td>

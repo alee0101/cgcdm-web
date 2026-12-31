@@ -17,12 +17,15 @@
           <p>Chromatin-Gated, Confounder-Debiased Dynamical Model &middot; 100% Client-Side in Your Browser</p>
         </div>
       </div>
-      <nav class="tabs">
-        <button class="tab-btn active" data-tab="studio">1. Perturbation Studio</button>
-        <button class="tab-btn" data-tab="screen">2. Screen All TFs</button>
-        <button class="tab-btn" data-tab="upload">3. Upload Dataset (BYOD)</button>
-        <button class="tab-btn" data-tab="benchmarks">4. Benchmarks &amp; API</button>
-      </nav>
+      <div class="header-right">
+        <nav class="tabs">
+          <button class="tab-btn active" data-tab="studio">1. Perturbation Studio</button>
+          <button class="tab-btn" data-tab="screen">2. Screen All TFs</button>
+          <button class="tab-btn" data-tab="upload">3. Upload Dataset (BYOD)</button>
+          <button class="tab-btn" data-tab="benchmarks">4. Benchmarks &amp; API</button>
+        </nav>
+        <button id="theme-toggle-btn" class="theme-toggle" title="Invert Black &amp; White">Dark B&amp;W</button>
+      </div>
     </div>
   </header>
 
@@ -106,7 +109,7 @@
           <div class="charts-grid">
             <div class="card">
               <h2>Cell-State Perturbation Trajectory (2D PCA)</h2>
-              <p class="subtext">Arrows show predicted shift from unperturbed seed cells (blue) to perturbed states (red).</p>
+              <p class="subtext">Arrows show predicted shift from unperturbed seed cells (gray) to perturbed states (solid).</p>
               <div id="pca-plot" class="plot-box"></div>
             </div>
             <div class="card">
@@ -226,7 +229,7 @@
               <table>
                 <thead id="screen-thead"></thead>
                 <tbody id="screen-tbody">
-                  <tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:24px;">Click <strong>Screen All TFs Now</strong> to rank every transcription factor in the active atlas or uploaded dataset.</td></tr>
+                  <tr><td colspan="7" style="text-align:center; color:var(--muted); padding:24px;">Click <strong>Screen All TFs Now</strong> to rank every transcription factor in the active atlas or uploaded dataset.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -241,7 +244,7 @@
         <div class="card">
           <h2>
             Plug In Your Own Single-Cell Dataset
-            <span class="badge-privacy">&#128274; 100% Local &middot; Zero Server Upload</span>
+            <span class="badge-privacy">100% Local &middot; Zero Server Upload</span>
           </h2>
           <p class="subtext">
             Upload a CSV or TSV expression matrix (rows = cells, columns = genes; optional <code>cell_id</code> and <code>stage</code>/<code>cluster</code> columns).
@@ -249,7 +252,7 @@
           </p>
 
           <div id="dropzone" class="dropzone">
-            <div style="font-size:2rem; margin-bottom:6px;">&#128194;</div>
+            <div style="font-size:1.6rem; font-weight:700; margin-bottom:6px; letter-spacing:0.04em;">[ UPLOAD ]</div>
             <strong>Drag &amp; drop a <code>.csv</code>, <code>.tsv</code>, or CG-CDM <code>.json</code> bundle</strong>
             <p class="subtext" style="margin:6px 0 12px;">Supports raw UMI counts (auto log1p-CP10K) or pre-normalized matrices (up to 2,000 cells × 600 genes in browser)</p>
             <input id="file-input" type="file" accept=".csv,.tsv,.txt,.json" style="display:none;" />
@@ -276,7 +279,7 @@
 
           <div id="byod-status-box" style="display:none; margin-top:14px;">
             <div class="progress-bar-bg"><div id="byod-progress" class="progress-bar-fill"></div></div>
-            <div id="byod-status-text" style="font-size:0.82rem; color:#93c5fd;"></div>
+            <div id="byod-status-text" class="status-text"></div>
           </div>
         </div>
 
